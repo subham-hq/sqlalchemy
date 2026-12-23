@@ -46,6 +46,7 @@ from .base import _NoArg
 from .base import _NONE_NAME
 from .base import NO_ARG
 from .base import SchemaEventTarget
+from .cache_key import CacheConst
 from .cache_key import HasCacheKey
 from .elements import quoted_name
 from .elements import Slice
@@ -1222,6 +1223,10 @@ class SchemaType(SchemaEventTarget, TypeEngineMixin):
             self.schema = table.schema
             self._inherit_schema = False
 
+        # the schema may have been assigned from the Table or MetaData;
+        # discard a cache key that may have been generated before this
+        util.memoized_property.reset(self, "_static_cache_key")
+
         if not self._create_events:
             return
 
@@ -1927,6 +1932,29 @@ class Enum(String, SchemaType, Emulated, TypeEngine[Union[str, enum.Enum]]):
 
         return util.constructor_copy(
             self, self._generic_type_affinity, *args, _disable_warnings=True
+        )
+
+    @util.memoized_property
+    def _static_cache_key(
+        self,
+    ) -> Union[CacheConst, Tuple[Any, ...]]:
+        # the default cache key includes attributes named after the
+        # parameters accepted by __init__(), collected from base classes
+        # for as long as **kw is accepted.  Enum receives its values as
+        # *enums and its options via **kw, and the collection stops at
+        # String.__init__(), so add the Enum state that affects the
+        # rendered SQL and the bind / result processing
+        key = super()._static_cache_key
+        if not isinstance(key, tuple):
+            return key
+        return key + (
+            ("enums", tuple(self.enums)),
+            ("enum_class", self.enum_class),
+            ("omit_aliases", self._omit_aliases),
+            ("native_enum", self.native_enum),
+            ("validate_strings", self.validate_strings),
+            ("name", self.name),
+            ("schema", self.schema),
         )
 
     def _make_enum_kw(self, kw):
